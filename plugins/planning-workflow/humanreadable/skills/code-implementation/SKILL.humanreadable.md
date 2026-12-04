@@ -9,9 +9,9 @@ description: |
   review and documentation.
   Runs the full pipeline: decompose into a plan, execute the tasks, run an adversarial code
   review over what was built, then write English documentation (a README.md in the project
-  root and topic-split docs under docs/).
+  root, topic-split docs under docs/, and mandatory ADRs under docs/adr/).
   For planning ONLY (no build), use prompt-decomposition instead.
-version: 1.0.0
+version: 1.1.0
 ---
 
 # Code Implementation
@@ -49,13 +49,18 @@ Delegate to `@documenter-agent` (Agent tool). Instruct it to document what was b
 
 - A `README.md` in the **project root** (overview, install, usage, project structure).
 - Topic-split documents under **`docs/`** (one file per topic: architecture, API, configuration, testing, etc. - only the topics that apply).
+- **ADRs** under **`docs/adr/`** - **mandatory**: at least one Architecture Decision Record per implementation, and one for each significant decision.
 - All documentation in **English**.
 
-Pass the agent the list of files created/modified across Phases 1-2 and the plan title/goal for context.
+Pass the agent the list of files created/modified across Phases 1-2, the plan title/goal, the path of the plan in `.plans/`, the key decisions reported by the task executors, and the fixes applied in Phase 2. These decisions are the source of the ADRs.
+
+Phase 3 is not complete until the agent's report lists at least one ADR. If it lists none, dispatch the agent again and ask for the ADRs.
+
+If the report has "Open questions" (a rationale missing from the sources), ask the user (AskUserQuestion), then dispatch the agent again with the answers so it completes those ADRs. No `TODO: rationale pending user input` may be left when Phase 3 ends.
 
 ### Phase 4 - Wrap up
 
-Present a final summary: what was built, review outcome (confirmed/fixed/uncertain counts), and the documentation files written. Then offer to clean up the `.plans/` files (same cleanup prompt as the planning workflow).
+Present a final summary: what was built, review outcome (confirmed/fixed/uncertain counts), and the documentation files and ADRs written. Then offer to clean up the `.plans/` files (same cleanup prompt as the planning workflow).
 
 ## Rules
 
@@ -64,3 +69,4 @@ Present a final summary: what was built, review outcome (confirmed/fixed/uncerta
 - Keep `.plans/` files until Phase 4 - the documentation phase needs the plan context.
 - Never auto-fix `uncertain` review findings.
 - Documentation is always in English, regardless of the conversation language.
+- ADRs are mandatory: never skip them, even for small changes.
