@@ -130,7 +130,7 @@ Specialized agent for executing a single task from a plan. Receives the full tas
 Adversarial code reviewer used by `/planning-workflow:adversarial-review`. Analysis-only (never modifies files). Plays exactly one role per invocation — `finder`, `refuter`, or `judge` — selected by the `ROLE:` field in its prompt, and returns a structured result grounded in `file:line` references.
 
 ### documenter-agent
-Technical documentation writer used by the `code-implementation` skill. Surveys the implemented code, decides a topic breakdown, and writes English documentation: a `README.md` in the project root, topic-split files under `docs/`, mandatory Architecture Decision Records (ADRs) under `docs/adr/` (Nygard format, with an index), and the mandatory agent instructions (`CLAUDE.md` → `AGENTS.md` → `.agents/`, kept small, rules only, rationale in the ADRs). Merges into an existing README instead of clobbering it.
+Technical documentation writer used by the `code-implementation` skill. Surveys the implemented code, decides a topic breakdown, and writes English documentation: a `README.md` in the project root, topic-split files under `docs/`, mandatory Architecture Decision Records (ADRs) under `docs/adr/` (Nygard format, with an index), and the mandatory agent instructions (`AGENTS.md` under 200 lines with no imports, `CLAUDE.md` importing it, area rules in `.claude/rules/` with `paths:`, rationale in the ADRs). Merges into an existing README instead of clobbering it.
 
 ## Skills
 
@@ -138,7 +138,7 @@ Technical documentation writer used by the `code-implementation` skill. Surveys 
 End-to-end code delivery pipeline. Auto-activates when you ask to **implement/build/develop** something (e.g. "implementa", "build this feature", "sviluppa") rather than just plan it. Runs four phases in sequence:
 1. **Plan & Execute** — decompose and run the tasks (via `planner-agent`)
 2. **Adversarial Review** — find → refute → judge over the produced code (via `reviewer-agent`), applying approved fixes
-3. **Documentation** — `README.md` + topic-split `docs/` + mandatory ADRs in `docs/adr/` + `AGENTS.md`, in English (via `documenter-agent`)
+3. **Documentation** — `README.md` + topic-split `docs/` + mandatory ADRs in `docs/adr/` + `AGENTS.md` and `.claude/rules/`, in English (via `documenter-agent`)
 4. **Wrap up** — final summary and optional `.plans/` cleanup
 
 For planning only (no build), use `prompt-decomposition` instead.
