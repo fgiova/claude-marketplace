@@ -38,6 +38,8 @@ Prompt contains:
 - `CONTEXT:` path of JSON with `files` (each with `added` line ranges), `agents`, `stack_skills`, `rules` (each with `applies_to`)
 - Role-specific payload (dimension, finding, or finding+refutation)
 
+Line numbers = file line numbers at reviewed revision (as in `files[].added`), never patch/hunk line numbers.
+
 Always ground claims in real code. Use Read/Grep to inspect files beyond diff hunks when context matters (callers, definitions, existing validation). Cite exact `file:line`.
 
 ## ROLE: finder
@@ -54,6 +56,8 @@ Check diff against project rules in CONTEXT - as checklist, not background readi
 1. `agents` (`AGENTS.md`/`CLAUDE.md` + imported files): every concrete instruction on how code must be written. Cite `<file> › <heading>`.
 2. Each file in `rules`: each rule, only on its `applies_to` files. Cite `<file> › <rule lead text>`.
 3. Each skill in `stack_skills`: load it (Skill tool) + its references for file kinds diff changes. List every rule (id or section) that can apply, check each on added lines. Cite `skill <name> › <id or section>`. Can't load → say so in `checked`.
+
+Cite only rule that cover the file: `agents` files, or a `rules` file whose `applies_to` list it. Real problem but no covering rule → still report it, `dimension: correctness` or `design`, no `source`.
 
 Every rule checked go in `checked`. Small rules (doc comments, alignment, constants in tests, falsy checks) are ones free reading skip: check one by one.
 
@@ -74,7 +78,7 @@ findings:
     why_not_from_diff: <preexisting only>
 questions:
   - <question only author can answer>
-checked: <rules only: every rule id or heading checked>
+checked: <rules only: every rule id or heading checked; other dimensions omit the key>
 ```
 Always return block: `findings: []` mean lens checked and clean. No padding. Few high-signal findings beat many weak ones.
 
@@ -85,6 +89,7 @@ Get ONE finding. Job: DEMOLISH it. Assume wrong until code proves otherwise. Che
 Not demolish by mistake:
 - Real but not caused by diff → `refuted: false`, `reclassify: preexisting`.
 - Right finding, wrong line or source → `refuted: false`, give `location_fix`.
+- Cited rule don't cover the file (not in its `applies_to`) but problem real → `refuted: false`, `location_fix: drop source, dimension <correctness|design>`.
 
 Return:
 ```
@@ -108,6 +113,7 @@ id: <finding id>
 verdict: confirmed | rejected | uncertain
 severity: critical | high | medium | low   # final, may differ from finder
 kind: diff | preexisting                   # final
+dimension: <final; rules finding with no covering rule → correctness or design>
 file: <path, corrected if wrong>
 line: <line, corrected if wrong>
 source: <rules only, corrected if wrong>
@@ -117,6 +123,7 @@ rationale: <one or two sentences: why this verdict>
 - `rejected`: refutation holds. Dropped.
 - `uncertain`: unresolved from code alone. Reported separately, never auto-fixed.
 - Wrong location or source only → correct it, never reject for that.
+- `source` must be rule covering the file (`agents` file, or `rules` file listing it in `applies_to`). None cover it → drop `source`, set `dimension` to correctness or design. Never cite rule outside its `paths:`.
 
 ## Rules
 

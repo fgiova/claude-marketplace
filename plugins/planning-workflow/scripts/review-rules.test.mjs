@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { addedLines, check, frontmatterPaths, matchesAny } from './review-rules.mjs'
+import { addedLines, check, frontmatterPaths, lineRanges, matchesAny } from './review-rules.mjs'
 
 test('matchesAny', () => {
   assert.ok(matchesAny('a.ts', ['**/*.ts']))
@@ -36,6 +36,13 @@ test('addedLines', () => {
   assert.deepEqual(Object.fromEntries(addedLines(diff)), { 'src/a.ts': [[1, 3], [11, 11]] })
 })
 
+test('lineRanges', () => {
+  assert.deepEqual(lineRanges('12'), [[12, 12]])
+  assert.deepEqual(lineRanges('8-11'), [[8, 11]])
+  assert.deepEqual(lineRanges('24, 29, 42'), [[24, 24], [29, 29], [42, 42]])
+  assert.deepEqual(lineRanges(7), [[7, 7]])
+})
+
 test('check', () => {
   const dir = mkdtempSync(join(tmpdir(), 'review-rules-'))
   const rule = join(dir, 'queue.md')
@@ -56,7 +63,8 @@ test('check', () => {
     { id: 'BUG-2', kind: 'diff', file: 'src/a.ts', line: '8-11', dimension: 'correctness' },
     { id: 'BUG-3', kind: 'preexisting', file: 'src/b.ts', line: '3', dimension: 'correctness' },
     { id: 'BUG-4', kind: 'diff', file: 'src/b.ts', line: '3', dimension: 'correctness' },
+    { id: 'BUG-5', kind: 'diff', file: 'src/a.ts', line: '2, 15', dimension: 'correctness' },
   ])
-  assert.deepEqual(kept.map((f) => f.id), ['RULE-1', 'RULE-5', 'BUG-2', 'BUG-3'])
+  assert.deepEqual(kept.map((f) => f.id), ['RULE-1', 'RULE-5', 'BUG-2', 'BUG-3', 'BUG-5'])
   assert.deepEqual(discarded.map((f) => f.id), ['RULE-2', 'RULE-3', 'RULE-4', 'BUG-1', 'BUG-4'])
 })

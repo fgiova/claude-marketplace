@@ -53,7 +53,11 @@ CONTEXT: <WORK>/context.json (changed files, added lines, rules with applies_to)
 
 Each finder returns `findings`, `questions` and, for the rules dimension, `checked`. A result that is missing or not structured (the agent died or timed out) is a **gap**, never a clean result: relaunch the agent once, and if it fails again, add a header warning that names the dimension.
 
-Collect all findings into one list and assign stable ids (`SEC-1`, `BUG-2`, `RULE-1`, ...). Collect the `questions` into a separate list, without duplicates: questions skip the refute and judge steps. If no dimension produced findings or questions, report a clean bill and stop.
+Collect all findings into one list and assign stable ids (`SEC-1`, `BUG-2`, `RULE-1`, ...).
+
+**Merge duplicates** before the refute step: findings on the same file, on overlapping or nearby lines (within about 5), with the same root cause are one finding. Keep the rules finding when its `source` applies to the file, otherwise the one with the highest severity, and list the absorbed ids in `merged`. Do the same for the `questions`: one per meaning. Questions skip the refute and judge steps.
+
+If no dimension produced findings or questions, report a clean bill and stop.
 
 ### Step 4 - Refute (parallel)
 
@@ -84,7 +88,7 @@ If a verdict is missing, relaunch once; if it is still missing, treat it as `unc
 - `rejected` → dropped (keep the count)
 - `uncertain` → reported in a separate section, **never auto-fixed**
 
-Use the judge's corrected `file`, `line` and `source`.
+Use the judge's corrected `file`, `line`, `source` and `dimension`.
 
 **Mechanical checks** on every `confirmed` finding (both kinds): write them as a JSON array (`id`, `kind`, `file`, `line`, `dimension`, `source`) to `<WORK>/confirmed.json`, then run:
 
@@ -135,4 +139,4 @@ Collect the results and present a final summary: which fixes were applied, which
 - Glob matching, added lines and citation checks are done by the script, never by you - except in the fallback, which the header flags.
 - All find/refute/judge agents are analysis-only (`reviewer-agent`); only the fix step (`task-executor-agent`) may modify files.
 - Run each phase's agents in parallel - that is the point of the workflow.
-- Keep finding ids stable across all phases so the user can track them.
+- Keep finding ids stable across all phases so the user can track them; show merged ids next to the finding that absorbed them.

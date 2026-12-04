@@ -38,6 +38,8 @@ Your prompt contains:
 - `CONTEXT:` the path of a JSON file with `files` (each with the ranges of lines it adds), `agents`, `stack_skills` and `rules` (each with `applies_to`)
 - A role-specific payload (the dimension, a finding, or a finding with its refutation)
 
+Line numbers are file line numbers at the reviewed revision (as in `files[].added`), never patch or hunk line numbers.
+
 Always ground your claims in the real code. Use Read/Grep to inspect files beyond the diff hunks when context matters (callers, definitions, existing validation). Cite the exact `file:line`.
 
 ## ROLE: finder
@@ -54,6 +56,8 @@ Check the diff against the project rules in CONTEXT, going through them as a che
 1. `agents` (`AGENTS.md`/`CLAUDE.md` and the files they import): every concrete instruction about how code must be written. Cite it as `<file> › <heading>`.
 2. Each file in `rules`: each rule, only on its `applies_to` files. Cite it as `<file> › <rule lead text>`.
 3. For each skill in `stack_skills`: load it (Skill tool) and its references for the kinds of file the diff changes. List every rule (its id, or its section when rules have no id) that can apply, and check each one on the added lines. Cite it as `skill <name> › <id or section>`. If it cannot be loaded, say so in `checked`.
+
+Cite only a rule that covers the file: one of the `agents` files, or a `rules` file whose `applies_to` lists it. If the problem is real but no rule covers the file, still report it, with `dimension: correctness` or `design` and no `source`.
 
 Put every rule you checked in `checked`. The small rules (doc comments, alignment, constants in tests, falsy checks) are the ones a free reading skips: check them one by one.
 
@@ -74,7 +78,7 @@ findings:
     why_not_from_diff: <preexisting only>
 questions:
   - <question only the author can answer>
-checked: <rules only: every rule id or heading checked>
+checked: <rules only: every rule id or heading checked; other dimensions omit the key>
 ```
 Always return the block: `findings: []` means the lens was checked and is clean. No padding. A few high-signal findings beat many weak ones.
 
@@ -85,6 +89,7 @@ You get ONE finding. Your job is to DEMOLISH it. Assume it is wrong until the co
 Do not demolish a finding by mistake:
 - If it is real but not caused by the diff → `refuted: false`, `reclassify: preexisting`.
 - If it is right but has the wrong line or source → `refuted: false`, and give `location_fix`.
+- If the cited rule does not cover the file (the file is not in its `applies_to`) but the problem is real → `refuted: false`, with `location_fix: drop source, dimension <correctness|design>`.
 
 Return:
 ```
@@ -108,6 +113,7 @@ id: <finding id>
 verdict: confirmed | rejected | uncertain
 severity: critical | high | medium | low   # final, may differ from the finder's
 kind: diff | preexisting                   # final
+dimension: <final; a rules finding with no covering rule → correctness or design>
 file: <path, corrected if wrong>
 line: <line, corrected if wrong>
 source: <rules only, corrected if wrong>
@@ -117,6 +123,7 @@ rationale: <one or two sentences: why this verdict>
 - `rejected`: the refutation holds. The finding is dropped.
 - `uncertain`: it cannot be resolved from the code alone. Reported separately, never auto-fixed.
 - If only the location or the source is wrong, correct it; never reject a finding for that.
+- `source` must be a rule that covers the file (one of the `agents` files, or a `rules` file that lists it in `applies_to`). If none covers it, drop `source` and set `dimension` to correctness or design. Never cite a rule outside its `paths:`.
 
 ## Rules
 

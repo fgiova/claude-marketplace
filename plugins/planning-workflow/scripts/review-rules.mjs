@@ -122,7 +122,13 @@ function context(range) {
   return { root, range, files, agents, stack_skills: [...new Set(stackSkills)], rules, warnings }
 }
 
-const lineRange = (line) => String(line).split(/[-–:]/).map(Number).filter(Number.isFinite)
+// "12", "12-15", "24, 29, 42" or "8-11, 20" → [[12,12]], [[12,15]], …
+export const lineRanges = (line) =>
+  String(line)
+    .split(',')
+    .map((part) => part.split(/[-–:]/).map(Number).filter(Number.isFinite))
+    .filter((r) => r.length)
+    .map(([from, to = from]) => [from, to])
 
 export function check(ctx, findings) {
   const kept = []
@@ -134,12 +140,11 @@ export function check(ctx, findings) {
   for (const f of findings) {
     if (f.kind !== 'preexisting') {
       const file = ctx.files.find((x) => x.path === f.file)
-      const [from, to = from] = lineRange(f.line)
       if (!file) {
         drop(f, `${f.file} is not changed by the diff`)
         continue
       }
-      if (!file.added.some(([a, b]) => from <= b && to >= a)) {
+      if (!lineRanges(f.line).some(([from, to]) => file.added.some(([a, b]) => from <= b && to >= a))) {
         drop(f, `${f.file}:${f.line} is not a line the diff adds`)
         continue
       }

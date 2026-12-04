@@ -53,7 +53,11 @@ CONTEXT: <WORK>/context.json (changed files, added lines, rules with applies_to)
 
 Finder return `findings`, `questions`, and (rules) `checked`. Result missing or not structured (agent died, timed out) = **gap**, never clean: relaunch once; fail again → header warning naming dimension.
 
-Collect findings one list, stable ids (`SEC-1`, `BUG-2`, `RULE-1`, ...). Collect `questions` separate list, dedupe: questions skip refute + judge. Zero findings + zero questions all dimension → report clean bill, stop.
+Collect findings one list, stable ids (`SEC-1`, `BUG-2`, `RULE-1`, ...).
+
+**Merge duplicates** before refute: findings on same file, overlapping or near lines (within ~5), same root cause = one finding. Keep rules finding when its `source` apply to file, else highest severity; list absorbed ids in `merged`. Same for `questions`: one per meaning. Questions skip refute + judge.
+
+Zero findings + zero questions all dimension → report clean bill, stop.
 
 ### Step 4 - Refute (parallel)
 
@@ -84,7 +88,7 @@ Verdict missing → relaunch once; still missing → `uncertain`. Partition by v
 - `rejected` → drop (keep count)
 - `uncertain` → report separate section, **never auto-fix**
 
-Use judge's corrected `file`/`line`/`source`.
+Use judge's corrected `file`/`line`/`source`/`dimension`.
 
 **Mechanical checks** on all `confirmed` (both kinds): write them as JSON array (`id`, `kind`, `file`, `line`, `dimension`, `source`) to `<WORK>/confirmed.json`, run:
 
@@ -135,4 +139,4 @@ Collect result, present final summary: which fix applied, which file changed, an
 - Globs, added lines, citation checks: script, never you - except fallback, flagged in header.
 - All find/refute/judge agent analysis-only (`reviewer-agent`); only fix apply (`task-executor-agent`) may modify file.
 - Run each phase agents parallel - this the point of workflow.
-- Keep finding id stable across all phase so user track them.
+- Keep finding id stable across all phase so user track them; merged ids shown next to survivor.
