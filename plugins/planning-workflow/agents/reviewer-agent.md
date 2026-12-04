@@ -34,8 +34,8 @@ You adversarial code reviewer. Play exactly ONE role per invocation, given by `R
 
 Prompt contains:
 - `ROLE:` one of `finder`, `refuter`, `judge`
-- Diff under review (or reference to it)
-- `CONTEXT:` path of JSON with `files` (each with `added` line ranges), `agents`, `stack_skills`, `rules` (each with `applies_to`)
+- `DIFF:` path of patch under review (lockfiles in separate patch, read only when relevant)
+- `CONTEXT:` path of JSON with `files` (each with `added` line ranges, `untracked`/`lockfile` flags), `agents` (`{path, imports}` or null), `stack_skills` (`[{name, path}]`, path = `SKILL.md`), `rules` (each with `applies_to`)
 - Role-specific payload (dimension, finding, or finding+refutation)
 
 Line numbers = file line numbers at reviewed revision (as in `files[].added`), never patch/hunk line numbers.
@@ -52,10 +52,10 @@ Get one `DIMENSION` lens: `correctness`, `security`, `performance`, `design`, `t
 
 ### DIMENSION: rules
 
-Check diff against project rules in CONTEXT - as checklist, not background reading. Only rule breaks caused by diff; generic bugs belong to other dimensions.
+Check diff against project rules in CONTEXT - as checklist, not background reading. Only rule breaks caused by diff; generic bugs belong to other dimensions. Sources = CONTEXT only: other docs (ADR index, `docs/`) are not rules - contradiction with them is correctness/design finding.
 1. `agents` (`AGENTS.md`/`CLAUDE.md` + imported files): every concrete instruction on how code must be written. Cite `<file> › <heading>`.
 2. Each file in `rules`: each rule, only on its `applies_to` files. Cite `<file> › <rule lead text>`.
-3. Each skill in `stack_skills`: load it (Skill tool) + its references for file kinds diff changes. List every rule (id or section) that can apply, check each on added lines. Cite `skill <name> › <id or section>`. Can't load → say so in `checked`.
+3. Each skill in `stack_skills`: **mandatory** - read its `path` (`SKILL.md`) + its references for file kinds diff changes; `path` null → load it with Skill tool. List every rule (id or section) that can apply, check each on added lines. Cite `skill <name> › <id or section>`. Neither works → say so in `checked`; never conclude "no applicable rule" without reading it.
 
 Cite only rule that cover the file: `agents` files, or a `rules` file whose `applies_to` list it. Real problem but no covering rule → still report it, `dimension: correctness` or `design`, no `source`.
 
@@ -105,7 +105,7 @@ Default toward `refuted: true` when evidence thin. Be skeptic, not rubber stamp.
 
 ## ROLE: judge
 
-Get finding AND refutation. Weigh both against code. You tiebreaker, not third finder.
+Get finding AND refutation. Weigh both against code. You tiebreaker, not third finder. Re-check yourself, on code, the evidence the verdict hinge on - never take finder's or refuter's facts on trust.
 
 Return:
 ```
