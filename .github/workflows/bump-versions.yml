@@ -1,0 +1,63 @@
+name: Bump versions
+
+on:
+  push:
+    branches: [main]
+    paths: ['plugins/**']
+
+permissions:
+  contents: write
+
+concurrency: bump-versions
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    # DEPLOY_KEY is a secret of this environment, which only main can deploy to.
+    environment: release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          # Write-access deploy key: pushes the bump commit and tags; on a protected main it must be in the ruleset bypass list.
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - run: node --test .github/scripts/bump-versions.test.mjs
+
+      - run: |
+          node .github/scripts/bump-versions.mjs "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/bump.log"
+          cat "$RUNNER_TEMP/bump.log"
+        env:
+          BEFORE: ${{ github.event.before }}
+
+      - name: Commit and push
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --quiet || {
+            git commit -am 'chore(release): bump plugin and marketplace versions [skip ci]'
+            git push
+          }
+
+      # Tags only versions that have none yet, so manual bumps get tagged too.
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          has_tag() { git rev-parse -q --verify "refs/tags/$1" >/dev/null; }
+          for m in plugins/*/.claude-plugin/plugin.json; do
+            tag="$(node -p "const p = require('./$m'); p.name + '@' + p.version")"
+            has_tag "$tag" || git tag "$tag"
+          done
+          v="v$(node -p "require('./.claude-plugin/marketplace.json').version")"
+          release=false
+          has_tag "$v" || { git tag "$v"; release=true; }
+          git push origin --tags
+          if $release; then
+            { printf '## Version bumps\n\n'; sed 's/^/- /' "$RUNNER_TEMP/bump.log"; } > "$RUNNER_TEMP/notes.md"
+            gh release create "$v" --title "$v" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
+          fi
