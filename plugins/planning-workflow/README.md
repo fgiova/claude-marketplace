@@ -57,9 +57,11 @@ Executes tasks from a previously saved plan.
 Adversarial code review: findings must survive a refutation and a judgment before they reach you.
 
 - **Target**: no argument → working + staged changes (`git diff HEAD`, allowed on any branch). A branch argument → that branch's commits vs the base (`main`/`master`). Refuses branch mode when it resolves to `main`/`master`.
-- **Find** (parallel): five `reviewer-agent` sub-agents, one per dimension — `correctness`, `security`, `performance`, `design`, `tests`.
-- **Refute** (parallel): one agent per finding tries to demolish it (false positive, already handled, out of scope, unreachable).
-- **Judge** (parallel): one agent per finding+refutation returns `confirmed` / `rejected` / `uncertain`. Only confirmed findings reach the report; uncertain are flagged separately and never auto-fixed.
+- **Context** (`scripts/review-rules.mjs context`, Node ≥ 20, no dependencies): the lines each file adds, `AGENTS.md` (or `CLAUDE.md`), the `.claude/rules/*.md` whose `paths:` match the changed files, and the stack skill named in `AGENTS.md`. Glob matching is done by the script, not the model; without Node the model does it and the report says so.
+- **Find** (parallel): five `reviewer-agent` sub-agents, one per dimension — `correctness`, `security`, `performance`, `design`, `tests` — plus a `rules` finder that checks the diff against the project rules as a checklist and lists every rule it checked. Findings are anchored on lines the diff adds; style a linter already checks is never reported; questions only the author can answer are listed apart. A finder that returns nothing is relaunched once, then flagged — never counted as clean.
+- **Refute** (parallel): one agent per finding tries to demolish it (false positive, already handled, unreachable, linter-covered, rule misquoted). A real bug the diff did not cause is reclassified as pre-existing instead of dropped.
+- **Judge** (parallel): one agent per finding+refutation returns `confirmed` / `rejected` / `uncertain`, correcting a wrong line or source instead of rejecting. Only confirmed findings reach the report; uncertain findings and pre-existing bugs are reported separately and never auto-fixed.
+- **Mechanical checks** (`scripts/review-rules.mjs check`): a confirmed finding is dropped, with its reason shown, when it is not on a line the diff adds, or when the rule it cites does not exist, does not say what it quotes, or does not apply to that file.
 - **Fix**: selective, opt-in. You pick which confirmed findings to fix, can **challenge** any of them before execution (re-judged with your counter-argument), then fixes are applied by `task-executor-agent`.
 
 ## Plan File Structure
@@ -127,7 +129,7 @@ Specialized agent for executing a single task from a plan. Receives the full tas
 - Verification results
 
 ### reviewer-agent
-Adversarial code reviewer used by `/planning-workflow:adversarial-review`. Analysis-only (never modifies files). Plays exactly one role per invocation — `finder`, `refuter`, or `judge` — selected by the `ROLE:` field in its prompt, and returns a structured result grounded in `file:line` references.
+Adversarial code reviewer used by `/planning-workflow:adversarial-review`. Analysis-only (never modifies files). Plays exactly one role per invocation — `finder` (one of six dimensions, including `rules`), `refuter`, or `judge` — selected by the `ROLE:` field in its prompt, and returns a structured result grounded in `file:line` references.
 
 ### documenter-agent
 Technical documentation writer used by the `code-implementation` skill. Surveys the implemented code, decides a topic breakdown, and writes English documentation: a `README.md` in the project root, topic-split files under `docs/`, mandatory Architecture Decision Records (ADRs) under `docs/adr/` (Nygard format, with an index), and the mandatory agent instructions (`AGENTS.md` under 200 lines with no imports, `CLAUDE.md` importing it, area rules in `.claude/rules/` with `paths:`, rationale in the ADRs). Merges into an existing README instead of clobbering it.

@@ -35,11 +35,12 @@ Delegate to `@planner-agent` (Agent tool). Pass the user's request and any conte
 
 Run an adversarial review over the code produced in Phase 1 - the same find → refute → judge pipeline as the `/planning-workflow:adversarial-review` command:
 
-1. Determine the target: the working + staged changes from the execution (`git diff HEAD`).
-2. **Find** (parallel): spawn five `reviewer-agent` sub-agents, one per dimension (`correctness`, `security`, `performance`, `design`, `tests`), each with `ROLE: finder`.
-3. **Refute** (parallel): one `reviewer-agent` with `ROLE: refuter` per finding.
-4. **Judge** (parallel): one `reviewer-agent` with `ROLE: judge` per finding + refutation. Keep `confirmed`, drop `rejected`, flag `uncertain` separately (never auto-fixed).
-5. Present confirmed findings, let the user select which to fix (with a challenge step), and apply the approved fixes via `@task-executor-agent`.
+1. Determine the target: the working + staged changes from the execution (`git diff HEAD`), with the lines added in each file.
+2. Build the context and the project rules with `scripts/review-rules.mjs context` (added lines, `AGENTS.md`/`CLAUDE.md`, the `.claude/rules/*.md` files matched on `paths:`, the stack skill).
+3. **Find** (parallel): spawn five `reviewer-agent` sub-agents, one per dimension (`correctness`, `security`, `performance`, `design`, `tests`), plus one `rules` finder when step 2 found any source, each with `ROLE: finder`. A missing result is a gap: relaunch once, then warn.
+4. **Refute** (parallel): one `reviewer-agent` with `ROLE: refuter` per finding.
+5. **Judge** (parallel): one `reviewer-agent` with `ROLE: judge` per finding + refutation. Keep `confirmed`, drop `rejected`, flag `uncertain` separately; `preexisting` bugs are reported only. Neither uncertain findings nor pre-existing bugs are ever auto-fixed. The confirmed findings then pass `review-rules.mjs check` (anchored on an added line, cited rule exists and applies).
+6. Present the confirmed findings, the pre-existing bugs, the questions for the author and the rules checked; let the user select which `diff` findings to fix (with a challenge step), and apply the approved fixes via `@task-executor-agent`.
 
 See the `adversarial-review` command for the full flow - do not reimplement it differently.
 

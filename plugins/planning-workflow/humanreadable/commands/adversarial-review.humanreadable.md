@@ -19,80 +19,124 @@ Determine the base branch: use `main` if `git rev-parse --verify main` succeeds,
 - **No `$ARGUMENTS`** → review **working + staged** changes: `git diff HEAD`. Allowed on any branch, including main/master.
 - **`$ARGUMENTS` is a branch** (verify with `git rev-parse --verify "$ARGUMENTS"`) → review the branch's commits: `git diff <base>...<ARGUMENTS>`.
   - If `$ARGUMENTS` equals the base branch → stop: "Niente da revisionare: il branch coincide con la base."
-- **Guard**: if branch mode resolves to `main`/`master` (e.g. current branch is main and passed explicitly) → stop and tell the user to pass a feature branch, or run with no argument to review working/staged changes.
+- **Guard**: if branch mode resolves to `main`/`master` (for example the current branch is main and it was passed explicitly) → stop and tell the user to pass a feature branch, or to run with no argument to review working/staged changes.
 
-Capture the diff and the list of changed files. If the diff is empty → tell the user there is nothing to review and stop.
+The range is `HEAD` with no `$ARGUMENTS`, or `<base>...<ARGUMENTS>` for a branch. If the diff is empty, tell the user there is nothing to review and stop.
 
-### Step 2 - Find (parallel)
+### Step 2 - Context and project rules (script)
 
-Launch **five `reviewer-agent` sub-agents in parallel**, one per dimension: `correctness`, `security`, `performance`, `design`, `tests`.
+Run `mktemp -d` once, and write the path it prints literally wherever this command says `<WORK>` (shell variables do not survive from one Bash call to the next). Then run:
 
-Each agent prompt contains:
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/review-rules.mjs" context <range> > <WORK>/context.json
+```
+
+The JSON gives `root`, `files` (each with the ranges of lines it adds), `agents` (`AGENTS.md`, or `CLAUDE.md` when there is none, and the files it imports with `@`), `stack_skills` (from the ``Stack skill:`` or ``Skill di stack:`` line), `rules` (the `.claude/rules/*.md` files whose `paths:` match a changed file, each with `applies_to`) and `warnings`. Trust it: never match globs or compute added lines yourself.
+
+If the script fails (no `node` 20 or later, or a non-zero exit), do it by hand: take the added lines from the same range with `-U0`, and take as rules the `.claude/rules/*.md` files whose `paths:` match a changed file (`**` matches any depth, `*` matches inside one path segment, `{a,b}` matches alternatives; a file without `paths:` applies to every file). Add the header warning "project rules matched by the model, not by the script".
+
+If `agents`, `stack_skills` and `rules` are all empty, skip the rules finder and say "no project rules found" in the report header.
+
+### Step 3 - Find (parallel)
+
+Launch in parallel:
+- five `reviewer-agent` sub-agents, one per dimension: `correctness`, `security`, `performance`, `design`, `tests`;
+- one more with `DIMENSION: rules` when Step 2 found any source.
+
+Each agent's prompt contains:
 ```
 ROLE: finder
 DIMENSION: <dimension>
-<the diff + changed file paths>
+<the diff>
+CONTEXT: <WORK>/context.json (changed files, added lines, rules with applies_to)
 ```
 
-Collect all findings into one list. Assign stable ids (`SEC-1`, `BUG-2`, ...). If zero findings across all dimensions → report a clean bill of health and stop.
+Each finder returns `findings`, `questions` and, for the rules dimension, `checked`. A result that is missing or not structured (the agent died or timed out) is a **gap**, never a clean result: relaunch the agent once, and if it fails again, add a header warning that names the dimension.
 
-### Step 3 - Refute (parallel)
+Collect all findings into one list and assign stable ids (`SEC-1`, `BUG-2`, `RULE-1`, ...).
 
-For **each** finding, launch a `reviewer-agent` in parallel:
+**Merge duplicates** before the refute step: findings on the same file, on overlapping or nearby lines (within about 5), with the same root cause are one finding. Keep the rules finding when its `source` applies to the file, otherwise the one with the highest severity, and list the absorbed ids in `merged`. Do the same for the `questions`: one per meaning. Questions skip the refute and judge steps.
+
+If no dimension produced findings or questions, report a clean bill and stop.
+
+### Step 4 - Refute (parallel)
+
+For **each** finding, launch a `reviewer-agent` in parallel with:
 ```
 ROLE: refuter
 <the finding, verbatim>
-<the diff + changed file paths>
+<the diff>
+CONTEXT: <WORK>/context.json
 ```
 
-Pair every finding with its refutation.
+Pair every finding with its refutation. If a refutation is missing, relaunch once; if it is still missing, the judge gets "no refutation".
 
-### Step 4 - Judge (parallel)
+### Step 5 - Judge (parallel)
 
-For **each** finding+refutation pair, launch a `reviewer-agent` in parallel:
+For **each** finding+refutation pair, launch a `reviewer-agent` in parallel with:
 ```
 ROLE: judge
 FINDING: <the finding>
 REFUTATION: <the refutation>
-<the diff + changed file paths>
+<the diff>
+CONTEXT: <WORK>/context.json
 ```
 
-Partition by verdict:
-- `confirmed` → survives, goes to the report
-- `rejected` → dropped (keep a count)
+If a verdict is missing, relaunch once; if it is still missing, treat it as `uncertain`. Partition the results by verdict and final `kind`:
+- `confirmed` with `kind: diff` → survives to the report and to the fix choice
+- `confirmed` with `kind: preexisting` → a pre-existing bug: reported only, **never auto-fixed**, not offered in Step 7
+- `rejected` → dropped (keep the count)
 - `uncertain` → reported in a separate section, **never auto-fixed**
 
-### Step 5 - Report
+Use the judge's corrected `file`, `line`, `source` and `dimension`.
+
+**Mechanical checks** on every `confirmed` finding (both kinds): write them as a JSON array (`id`, `kind`, `file`, `line`, `dimension`, `source`) to `<WORK>/confirmed.json`, then run:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/review-rules.mjs" check <WORK>/context.json <WORK>/confirmed.json
+```
+
+It returns `kept` and `discarded` (each with a `reason`). A finding is discarded when a `diff` finding is not on a line the diff adds, when the cited rule file is not among the project rules, when the file is outside the rule's `paths:`, or when the cited rule text is not in the file. Citations of a skill pass through. Only `kept` findings go on; `discarded` ones go to the report. If the script is unavailable, skip this check and add a header warning.
+
+### Step 6 - Report
 
 Present to the user:
-- **Confirmed findings**, grouped by severity (critical → low). Each: id, `file:line`, claim, suggested fix, final severity.
-- **Uncertain findings** in a separate section (flagged, not actionable automatically).
-- A one-line tally: `N confirmed, M uncertain, K rejected (of T total found)`.
+- **Header warnings**: gaps from Steps 3-5, the context `warnings`, "no project rules found", and any script fallback.
+- **Confirmed findings**, grouped by severity (critical → low). For each: id, `file:line`, claim, source (for rules findings), suggested fix, final severity.
+- **Pre-existing bugs**: id, `file:line`, claim, and why the diff did not cause it.
+- **Uncertain findings** in a separate section (flagged, not auto-actionable).
+- **Questions for the author**: the `questions` from Step 3.
+- **Rules checked**: the rules finder's `checked` list.
+- **Discarded by mechanical checks**: id, claim and reason.
+- A one-line tally: `N confirmed, P pre-existing, M uncertain, K rejected, D discarded by checks (of T total found)`.
 
-If there are no confirmed and no uncertain findings → say the diff passed adversarial review and stop.
+If every section is empty, say the diff passed the adversarial review and stop.
 
-### Step 6 - Selective fix decision
+### Step 7 - Selective fix decision
 
-Use `AskUserQuestion` (multiSelect) listing each **confirmed** finding by id + short claim. Let the user pick which to fix. Include a **"Nessuno"** option. Uncertain findings are not offered here.
+Use `AskUserQuestion` (multiSelect) to list each **confirmed `diff`** finding by id and short claim. The user picks which ones to fix. Include a **"Nessuno"** option. Uncertain findings and pre-existing bugs are not offered here.
 
-### Step 7 - Challenge before executing
+### Step 8 - Challenge before executing
 
-Before applying anything, show the user the exact set of fixes they selected and ask (`AskUserQuestion`): **Applica** / **Contesta un fix** / **Annulla**.
+Before applying anything, show the user the exact set of selected fixes and ask (`AskUserQuestion`): **Applica** / **Contesta un fix** / **Annulla**.
 
-- **Contesta**: the user names a fix and gives a counter-argument. Re-run a `reviewer-agent` (`ROLE: judge`) on that finding with the user's challenge added as new evidence. If the verdict flips to `rejected`, drop that fix; otherwise keep it. Then return to this step.
-- **Annulla**: skip all fixes, end with the report.
-- **Applica**: proceed to step 8 with the confirmed selection.
+- **Contesta**: the user names a fix and gives a counter-argument. Re-run a `reviewer-agent` (`ROLE: judge`) on that finding, with the user's challenge as new evidence. If the verdict flips to `rejected`, drop that fix; otherwise keep it. Return to this step.
+- **Annulla**: skip all fixes and end with the report.
+- **Applica**: proceed to Step 9 with the confirmed selection.
 
-### Step 8 - Apply fixes
+### Step 9 - Apply fixes
 
-For each selected fix, launch a `@task-executor-agent` sub-agent (parallel when the fixes touch different files; sequential when they touch the same file). Pass the finding's `file:line`, claim, and `suggested_fix` as the task.
+For each selected fix, launch a `@task-executor-agent` sub-agent (in parallel when the fixes touch different files; sequentially when they touch the same file). Pass the finding's `file:line`, claim and `suggested_fix` as the task.
 
-Collect results and present a final summary: which fixes were applied, which files changed, any that failed.
+Collect the results and present a final summary: which fixes were applied, which files changed, and any that failed. Delete `<WORK>`.
 
 ### Rules
 
 - Never present a finding that has not passed refute + judge.
-- Never auto-fix `uncertain` findings.
-- All find/refute/judge agents are analysis-only (`reviewer-agent`); only fix application (`task-executor-agent`) may modify files.
-- Run each phase's agents in parallel - this is the point of the workflow.
-- Keep finding ids stable across all phases so the user can track them.
+- Never auto-fix `uncertain` findings or `preexisting` bugs.
+- Questions are not findings: they are listed, never refuted, judged or fixed.
+- A gap never counts as clean: relaunch once, then warn.
+- Glob matching, added lines and citation checks are done by the script, never by you - except in the fallback, which the header flags.
+- All find/refute/judge agents are analysis-only (`reviewer-agent`); only the fix step (`task-executor-agent`) may modify files.
+- Run each phase's agents in parallel - that is the point of the workflow.
+- Keep finding ids stable across all phases so the user can track them; show merged ids next to the finding that absorbed them.
