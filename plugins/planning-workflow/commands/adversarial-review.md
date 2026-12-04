@@ -21,19 +21,27 @@ Base branch: `main` if `git rev-parse --verify main` succeed, else `master`.
   - `$ARGUMENTS` equal base branch → stop: "Niente da revisionare: il branch coincide con la base."
 - **Guard**: branch mode resolve to `main`/`master` (e.g. current branch main, passed explicit) → stop, tell user pass feature branch, or run no-arg for working/staged.
 
-Range: no `$ARGUMENTS` → `HEAD`; branch → `<base>...<ARGUMENTS>`. Diff empty → tell user nothing to review, stop.
+Range: no `$ARGUMENTS` → `HEAD` (untracked files included, by script in Step 2; never `git add -N`); branch → `<base>...<ARGUMENTS>`. Diff empty and (no-arg) no untracked file (`git ls-files --others --exclude-standard`) → tell user nothing to review, stop.
 
 ### Step 2 - Context and project rules (script)
 
 Run `mktemp -d` once; write printed path literally wherever this command say `<WORK>` (shell variables don't survive between Bash calls). Then:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/review-rules.mjs" context <range> > <WORK>/context.json
+node "${CLAUDE_PLUGIN_ROOT}/scripts/review-rules.mjs" context <WORK> <range>
 ```
 
-JSON give: `root`, `files` (each with `added` line ranges), `agents` (`AGENTS.md`, else `CLAUDE.md`, + files it import with `@`), `stack_skills` (from ``Stack skill:`` / ``Skill di stack:`` line), `rules` (`.claude/rules/*.md` whose `paths:` match a changed file, each with `applies_to`), `warnings`. Trust it: never match globs or compute added lines yourself.
+Script write `<WORK>/context.json`, `<WORK>/diff.patch` (whole diff minus lockfiles; `HEAD` range add untracked files as new files) and, when lockfiles changed, `<WORK>/lockfiles.patch`. JSON give:
+- `root`, `diff`, `lockfiles` (paths, `lockfiles` null when none);
+- `files`: each with `added` line ranges, `untracked: true` / `lockfile: true` when so;
+- `agents`: object `{path, imports}` (`AGENTS.md`, else `CLAUDE.md`, + files it import with `@`), or null;
+- `stack_skills`: `[{name, path}]` from ``Stack skill:`` / ``Skill di stack:`` line, `path` = its `SKILL.md` (null when not installed locally);
+- `rules`: `.claude/rules/*.md` whose `paths:` match a changed file, each with `applies_to`;
+- `warnings`.
 
-Script fail (no `node` ≥ 20, non-zero exit) → do it by hand: added lines from same range with `-U0`; rules = `.claude/rules/*.md` whose `paths:` match a changed file (`**` any depth, `*` inside one segment, `{a,b}` alternatives; no `paths:` = all files). Header warning: "project rules matched by the model, not by the script".
+Trust it: never match globs, compute added lines or build the diff yourself.
+
+Script fail (no `node` ≥ 20, non-zero exit) → do it by hand: diff of range to `<WORK>/diff.patch` (lockfiles apart), plus untracked files in no-arg mode (whole file = added lines); added lines from same range with `-U0`; rules = `.claude/rules/*.md` whose `paths:` match a changed file (`**` any depth, `*` inside one segment, `{a,b}` alternatives; no `paths:` = all files). Header warning: "project rules matched by the model, not by the script".
 
 No `agents`, `stack_skills` or `rules` → no rules finder; report header say "no project rules found".
 
@@ -47,15 +55,15 @@ Each agent prompt hold:
 ```
 ROLE: finder
 DIMENSION: <dimension>
-<the diff>
-CONTEXT: <WORK>/context.json (changed files, added lines, rules with applies_to)
+DIFF: <WORK>/diff.patch  (lockfiles: <WORK>/lockfiles.patch, read only when relevant)
+CONTEXT: <WORK>/context.json
 ```
 
 Finder return `findings`, `questions`, and (rules) `checked`. Result missing or not structured (agent died, timed out) = **gap**, never clean: relaunch once; fail again → header warning naming dimension.
 
 Collect findings one list, stable ids (`SEC-1`, `BUG-2`, `RULE-1`, ...).
 
-**Merge duplicates** before refute: findings on same file, overlapping or near lines (within ~5), same root cause = one finding. Keep rules finding when its `source` apply to file, else highest severity; list absorbed ids in `merged`. Same for `questions`: one per meaning. Questions skip refute + judge.
+**Merge duplicates** before refute: findings on same file, overlapping or near lines (within ~5), same root cause = one finding. Survivor: rules finding when its `source` apply to file, else highest severity, tie → lowest id. List absorbed ids in `merged`. Id is a label: survivor keep it even if judge later change dimension. Same for `questions`: one per meaning. Questions skip refute + judge.
 
 Zero findings + zero questions all dimension → report clean bill, stop.
 
@@ -65,7 +73,7 @@ Zero findings + zero questions all dimension → report clean bill, stop.
 ```
 ROLE: refuter
 <the finding, verbatim>
-<the diff>
+DIFF: <WORK>/diff.patch
 CONTEXT: <WORK>/context.json
 ```
 
@@ -78,7 +86,7 @@ Pair every finding with refutation. Refutation missing → relaunch once; still 
 ROLE: judge
 FINDING: <the finding>
 REFUTATION: <the refutation>
-<the diff>
+DIFF: <WORK>/diff.patch
 CONTEXT: <WORK>/context.json
 ```
 
@@ -126,9 +134,9 @@ Before apply anything, show user exact set of selected fixes, ask (`AskUserQuest
 
 ### Step 9 - Apply fixes
 
-Each selected fix, launch `@task-executor-agent` sub-agent (parallel when fix touch different file; sequential when same file). Pass finding `file:line`, claim, `suggested_fix` as task.
+Each selected fix, launch `@task-executor-agent` sub-agent (parallel when fix touch different file; sequential when same file). Pass as task: finding `file:line`, claim, `suggested_fix`, plus: "After the change, run the project's tests that cover the touched files (narrowest command available). Report `status: done | partial | failed`, what changed, test result, and for partial/failed what remains and why."
 
-Collect result, present final summary: which fix applied, which file changed, any failed. Delete `<WORK>`.
+Collect result, present final summary: per fix status, files changed, test result. `partial`/`failed` → show what remains, ask user (`AskUserQuestion`): accept as is / retry with their guidance / revert that fix. Never retry automatically. Delete `<WORK>`.
 
 ### Rules
 
@@ -137,6 +145,7 @@ Collect result, present final summary: which fix applied, which file changed, an
 - Questions not findings: listed, never refuted, judged or fixed.
 - Gap never count as clean: relaunch once, then warn.
 - Globs, added lines, citation checks: script, never you - except fallback, flagged in header.
+- Never paste diff into agent prompts: pass `<WORK>/diff.patch` path.
 - All find/refute/judge agent analysis-only (`reviewer-agent`); only fix apply (`task-executor-agent`) may modify file.
 - Run each phase agents parallel - this the point of workflow.
 - Keep finding id stable across all phase so user track them; merged ids shown next to survivor.
