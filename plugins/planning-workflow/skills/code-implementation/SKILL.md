@@ -35,11 +35,12 @@ Delegate to `@planner-agent` (Agent tool). Pass user request + any context given
 
 Run adversarial review over code from Phase 1 - same find → refute → judge pipeline as `/planning-workflow:adversarial-review` command:
 
-1. Determine target: working + staged changes from execution (`git diff HEAD`).
-2. **Find** (parallel): spawn five `reviewer-agent` sub-agents, one per dimension (`correctness`, `security`, `performance`, `design`, `tests`), each with `ROLE: finder`.
-3. **Refute** (parallel): one `reviewer-agent` with `ROLE: refuter` per finding.
-4. **Judge** (parallel): one `reviewer-agent` with `ROLE: judge` per finding + refutation. Keep `confirmed`, drop `rejected`, flag `uncertain` separately (never auto-fixed).
-5. Present confirmed findings, let user select which to fix (with challenge step), apply approved fixes via `@task-executor-agent`.
+1. Determine target: working + staged changes from execution (`git diff HEAD`), with added lines per file.
+2. Context + project rules via `scripts/review-rules.mjs context` (added lines, `AGENTS.md`/`CLAUDE.md`, `.claude/rules/*.md` matched on `paths:`, stack skill).
+3. **Find** (parallel): spawn five `reviewer-agent` sub-agents, one per dimension (`correctness`, `security`, `performance`, `design`, `tests`), plus one `rules` finder when step 2 found sources, each with `ROLE: finder`. Missing result = gap: relaunch once, then warn.
+4. **Refute** (parallel): one `reviewer-agent` with `ROLE: refuter` per finding.
+5. **Judge** (parallel): one `reviewer-agent` with `ROLE: judge` per finding + refutation. Keep `confirmed`, drop `rejected`, flag `uncertain` separately; `preexisting` bugs reported only. Neither uncertain nor preexisting ever auto-fixed. Confirmed findings then pass `review-rules.mjs check` (anchor on added line, cited rule exists and applies).
+6. Present confirmed findings, pre-existing bugs, questions for the author, rules checked; let user select which `diff` findings to fix (with challenge step), apply approved fixes via `@task-executor-agent`.
 
 See `adversarial-review` command for full flow - do not reimplement differently.
 
